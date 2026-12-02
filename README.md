@@ -94,23 +94,154 @@ CFR 번호에는 구조가 들어 있습니다. §67.**1**xx는 1급, §67.**2**
 - 인용 번호를 누르면 해당 출처로 이동해 강조하고, eCFR 섹션 링크와 govinfo 원본 PDF 링크를 함께 줍니다.
 - 줄 끝 하이픈 분절, 페이지 푸터 같은 PDF 잡음을 정리하고 `(a)`, `(b)`, `(1)` 단위로 문단을 나눠 보여 줍니다.
 
-## 실행
+## 실행 가이드
+
+처음 받는 사람이 그대로 따라 할 수 있게 단계마다 실제 실행 화면을 붙였습니다. 화면은 Ubuntu에서 Python 3.11, Node 22로 실제로 실행해서 찍었습니다. 답변 생성에는 Anthropic API 키가 필요한데, 캡처는 키 없이(예시 값 그대로) 진행했습니다. 그래서 키가 있어야 나오는 답변 화면은 글로만 설명합니다.
+
+### 준비물
+
+| 도구 | 확인 명령 | 비고 |
+|:--|:--|:--|
+| Git | `git --version` | |
+| Python 3.11 | `python3.11 --version` | macOS: `brew install python@3.11`, Ubuntu: `sudo apt install python3.11 python3.11-venv` |
+| Node.js, npm | `node -v`, `npm -v` | 프런트엔드(Vite) 실행용. 캡처 환경은 Node 22 |
+| Anthropic API 키 | | [console.anthropic.com](https://console.anthropic.com)에 로그인해 **API Keys**에서 **Create Key**. 사용량만큼 요금이 나갑니다. |
+
+디스크 여유 공간도 넉넉히 잡아 둡니다. `sentence-transformers`가 PyTorch를 함께 설치하고, 임베딩 모델(약 470MB)도 처음 한 번 내려받습니다.
+
+### 1단계. 코드 받기
 
 ```bash
-python3.11 -m venv .venv && source .venv/bin/activate
-pip install -r backend/requirements.txt
-cp .env.example .env          # ANTHROPIC_API_KEY 입력
-python indexer.py             # 첫 실행 때 임베딩 모델(약 470MB) 다운로드
-
-cd backend && python app.py                    # http://localhost:5000
-cd frontend && npm install && npm run dev      # http://localhost:5173
+git clone https://github.com/duckgii/rag_starter.git
+cd rag_starter
 ```
 
-예시 질문
+기본 브랜치가 `feat/react-toc-retrieval`이라서 따로 브랜치를 바꿀 필요는 없습니다. `ls`로 보면 아래 파일들이 있습니다.
 
-- A: "넌 뭐 하는 봇이야?"
-- B: "자가용 조종사 자격의 최소 나이는?"
-- C: "VFR 연료 예비 요구량은? 비행기와 회전익기를 비교해줘"
+| clone | 폴더 구성 |
+|:--:|:--:|
+| <img src="docs/images/01-clone.png" width="420" alt="git clone"> | <img src="docs/images/02-ls.png" width="420" alt="ls 결과"> |
+
+### 2단계. 가상환경 만들기
+
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
+python --version
+```
+
+<img src="docs/images/03-venv.png" width="640" alt="가상환경 생성">
+
+이후 명령은 모두 이 가상환경이 켜진 터미널에서 실행합니다.
+
+### 3단계. 파이썬 패키지 설치
+
+```bash
+pip install -r backend/requirements.txt
+```
+
+마지막에 `Successfully installed ...`가 나오면 끝입니다. 리눅스에서는 PyTorch와 함께 `nvidia-*` 패키지까지 받아서 시간이 꽤 걸립니다. 맨 아래 pip 업그레이드 안내는 무시해도 됩니다.
+
+<img src="docs/images/04-pip.png" width="720" alt="pip install 결과">
+
+### 4단계. API 키 넣기
+
+```bash
+cp .env.example .env
+```
+
+복사한 직후의 `.env`에는 예시 값이 들어 있습니다.
+
+<img src="docs/images/05-env.png" width="640" alt=".env 예시 값">
+
+편집기로 `.env`를 열어 예시 값을 발급받은 키로 바꿉니다. 이 파일은 `.gitignore`에 들어 있어서 커밋되지 않습니다.
+
+```env
+ANTHROPIC_API_KEY=sk-ant-...발급받은_키
+```
+
+### 5단계. 인덱스 만들기
+
+```bash
+python indexer.py
+```
+
+`documents/`에 있는 14 CFR PDF 6개를 읽어 청크 인덱스(`index.pkl`)와 섹션 인덱스(`sections.pkl`)를 만듭니다. 캡처 환경에서는 218초(약 4분)가 걸렸습니다.
+
+<img src="docs/images/06-indexer.png" width="720" alt="indexer.py 실행 결과">
+
+- 처음에 나오는 `fontTools is required ...` 경고는 PDF 글꼴 관련 안내라서 인덱싱 결과에는 영향이 없습니다. 실제 출력에서는 같은 경고가 수백 줄 이어져서 위 화면에서는 줄였습니다.
+- `HF_TOKEN` 경고도 무시해도 됩니다. 토큰 없이도 모델을 내려받습니다.
+- 마지막 두 줄 `✓ Indexed 5646 chunks`, `✓ Indexed 2076 sections`가 보이면 성공입니다.
+
+```bash
+ls -lh *.pkl
+```
+
+<img src="docs/images/07-pkl.png" width="640" alt="pkl 파일 확인">
+
+### 6단계. 백엔드 실행 (터미널 1)
+
+```bash
+cd backend
+python app.py
+```
+
+`Running on http://127.0.0.1:5000`이 나오면 됩니다. 이 터미널은 켜 둡니다.
+
+<img src="docs/images/08-backend.png" width="720" alt="Flask 백엔드 실행">
+
+### 7단계. 프런트엔드 실행 (터미널 2)
+
+새 터미널을 열고 저장소 폴더로 이동한 뒤 실행합니다.
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+| npm install | npm run dev |
+|:--:|:--:|
+| <img src="docs/images/09-npm-install.png" width="420" alt="npm install"> | <img src="docs/images/10-frontend.png" width="420" alt="vite 실행"> |
+
+`Local: http://localhost:5173/`이 보이면 브라우저에서 그 주소를 엽니다. 프런트엔드는 `/api` 요청을 백엔드(`127.0.0.1:5000`)로 넘겨 주므로 두 터미널이 모두 켜져 있어야 합니다.
+
+### 8단계. 첫 화면
+
+왼쪽은 채팅 창, 오른쪽은 예시 질문 5개입니다. 예시 질문을 누르면 바로 그 질문이 전송됩니다.
+
+<img src="docs/images/11-first-screen.png" width="820" alt="첫 화면">
+
+### 9단계. 질문하기
+
+입력창에 질문을 쓰고 **Send**를 누르거나, 오른쪽 예시 질문을 누릅니다.
+
+| 질문 입력 | 예시 질문 클릭 |
+|:--:|:--:|
+| <img src="docs/images/12-typed.png" width="420" alt="질문 입력"> | <img src="docs/images/14-example.png" width="420" alt="예시 질문 클릭"> |
+
+키가 맞게 들어가 있으면 `🧭 Routing the question…` 다음에 단계별 상태(섹션 검색, 섹션 읽기, 상호참조 따라가기, 답변 작성)가 바뀌어 나오고, 답변이 실시간으로 써집니다. 답변 아래에는 티어 배지(A/B/C), 도구 호출 목록, 토큰·캐시 사용량, 클릭할 수 있는 인용 출처가 붙습니다.
+
+### 10단계. 화면 폭에 따른 배치
+
+창이 좁으면 예시 질문이 채팅 창 위로 올라갑니다.
+
+| 폭 900px | 휴대폰 폭 390px |
+|:--:|:--:|
+| <img src="docs/images/15-narrow.png" width="420" alt="좁은 화면"> | <img src="docs/images/15b-mobile.png" width="260" alt="휴대폰 화면"> |
+
+### 자주 나는 문제
+
+**`🧭 Routing the question…`에서 멈추고 답이 안 나옴**
+
+`.env`의 키가 예시 값 그대로이거나 잘못된 경우입니다. 이때 화면에는 오류 메시지가 따로 뜨지 않고 아래처럼 상태 표시에서 멈춥니다.
+
+<img src="docs/images/13-no-key.png" width="820" alt="키가 없을 때 멈춘 화면">
+
+백엔드 터미널(터미널 1)을 보면 `AuthenticationError: Error code: 401 ... invalid x-api-key`가 찍혀 있습니다. `.env`에 올바른 키를 넣고 `python app.py`를 다시 실행합니다.
+
+<img src="docs/images/16-backend-401.png" width="720" alt="401 인증 오류 로그">
 
 ## 더 보기
 
